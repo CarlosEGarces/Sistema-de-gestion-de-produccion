@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sedes — Gestión de Producción</title>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,600;0,700;1,400&family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.cdnfonts.com/css/angel-club" rel="stylesheet">
+<link rel="stylesheet" href="../shared/style.css">
+<link rel="icon" type="image/png" href="../shared/img/favicon.png">
+<link rel="manifest" href="../manifest.json">
+<link rel="apple-touch-icon" href="../shared/img/icon-192.png">
+<meta name="theme-color" content="#1A1A2E">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-stripe"></div>
+  <img src="../shared/img/logo.png" alt="Antojito's Cakes" class="header-logo">
+  <div class="header-title">Sedes</div>
+  <div class="header-sub">Catálogo de puntos de venta</div>
+  <div class="header-user" id="userBox"></div>
+</div>
+
+<div class="container">
+  <div class="flex-between mt-8" style="flex-wrap:wrap; gap:8px;">
+    <a href="../home.html" class="btn btn-outline btn-sm">← Módulos</a>
+    <button class="btn btn-primary btn-sm" id="btnNuevaSede" style="display:none;">+ Nueva sede</button>
+  </div>
+
+  <div class="hint mt-16">
+    El código interno se copia automáticamente del <strong>nombre completo</strong> al crear la sede:
+    no se escribe ni se muestra. El estado se cambia con el botón de la tabla: una sede inactiva
+    deja de aparecer en los formularios, pero <strong>nunca se borra</strong> y sigue visible en el
+    historial. Para crear la tabla por primera vez, ejecutar <code>docs/migrations/sedes.sql</code>
+    en el SQL Editor de Supabase.
+  </div>
+
+  <div class="table-wrap mt-16">
+    <table>
+      <thead><tr>
+        <th>Nombre completo</th><th>Nombre corto</th><th>Estado</th><th></th>
+      </tr></thead>
+      <tbody id="tbody">
+        <tr><td colspan="4"><div class="loading-state">Cargando...</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalSede" style="display:none;">
+  <div class="modal-card">
+    <button type="button" class="modal-close" id="btnCerrarModalSede">✕</button>
+    <div class="section-title" style="padding-top:0;" id="modalSedeTitulo">Nueva sede</div>
+    <form id="formSede">
+      <div class="field">
+        <label for="sedeNombre">Nombre completo</label>
+        <input type="text" id="sedeNombre" required placeholder="Ej: CC Orinokia Mall">
+        <div class="hint">Se usa tal cual como código interno de la sede.</div>
+      </div>
+      <div class="field">
+        <label for="sedeCorto">Nombre corto</label>
+        <input type="text" id="sedeCorto" placeholder="Ej: CC Orinokia">
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="sedeOrden">Orden</label>
+          <input type="number" id="sedeOrden" min="0" step="1" value="0">
+        </div>
+        <div class="field">
+          <label class="hint"><input type="checkbox" id="sedeActivo" checked> Activa</label>
+        </div>
+      </div>
+      <div class="flex gap-8 mt-16">
+        <button type="submit" class="btn btn-primary">Guardar</button>
+        <button type="button" class="btn btn-outline" id="btnCancelarSede">Cancelar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="../shared/supabaseClient.js"></script>
+<script>
+let SEDES_TABLA = [];
+let EDITANDO = null;
+
+async function init() {
+  const ctx = await requireSession();
+  if (!ctx) return;
+  pintarUsuario(ctx.perfil, 'userBox');
+  if (!tieneRol(ctx.perfil, ['administrador'])) {
+    document.querySelector('.container').innerHTML =
+      '<div class="empty-state">No tienes acceso a este módulo.</div>';
+    return;
+  }
+  document.getElementById('btnNuevaSede').style.display = '';
+  configurarModal();
+  await cargarTodo();
+}
+
+async function cargarTodo() {
+  const { data, error } = await supabaseClient
+    .from('sedes')
+    .select('codigo, nombre, nombre_corto, activo, orden')
+    .order('orden');
+  if (error) {
+    const sinCache = /schema cache|Could not find the table/i.test(error.message);
+    const mensaje = sinCache
+      ? "La tabla public.sedes todavía no está visible para la API. Ejecutá docs/migrations/sedes.sql en el SQL Editor y luego corré: NOTIFY pgrst, 'reload schema'; (o Project Settings → API → Reload schema cache)."
+      : 'No se pudo cargar: ' + error.message;
+    const tbodyError = document.getElementById('tbody');
+    tbodyError.innerHTML = '<tr><td colspan="4"><div class="empty-state">' + escapeHtml(mensaje) +
+      '<br><button class="btn btn-outline btn-sm mt-8" id="btnReintentarSedes">Reintentar</button></div></td></tr>';
+    tbodyError.querySelector('#btnReintentarSedes').addEventListener('click', cargarTodo);
+    return;
+  }
+  SEDES_TABLA = data || [];
+  await cargarSedes();
+  render();
+}
+
+function render() {
+  const tbody = document.getElementById('tbody');
+  if (!SEDES_TABLA.length) {
+    tbody.innerHTML = '<tr><td colspan="4"><div class="empty-state">No hay sedes registradas.</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = SEDES_TABLA.map(s => `
+      <tr>
+        <td class="wrap">${escapeHtml(s.nombre)}</td>
+        <td class="wrap">${escapeHtml(s.nombre_corto || '—')}</td>
+        <td>
+          <button class="btn btn-sm ${s.activo ? 'btn-secondary' : 'btn-outline'} estado-btn"
+                  data-codigo="${escapeHtml(s.codigo)}" title="Clic para cambiar el estado">
+            <span class="badge ${s.activo ? 'badge-ok' : 'badge-off'}">${s.activo ? 'Activa' : 'Inactiva'}</span>
+          </button>
+        </td>
+        <td class="flex gap-8">
+          <button class="btn btn-outline btn-sm editar-btn" data-codigo="${escapeHtml(s.codigo)}">Editar</button>
+        </td>
+      </tr>
+    `).join('');
+  tbody.querySelectorAll('.editar-btn').forEach(b =>
+    b.addEventListener('click', () => abrirModalSede(b.dataset.codigo)));
+  tbody.querySelectorAll('.estado-btn').forEach(b =>
+    b.addEventListener('click', () => alternarEstado(b.dataset.codigo)));
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str == null ? '' : String(str);
+  return div.innerHTML;
+}
+
+function configurarModal() {
+  document.getElementById('btnNuevaSede').addEventListener('click', () => abrirModalSede(null));
+  document.getElementById('btnCancelarSede').addEventListener('click', cerrarModalSede);
+  document.getElementById('btnCerrarModalSede').addEventListener('click', cerrarModalSede);
+  document.getElementById('modalSede').addEventListener('click', (e) => {
+    if (e.target.id === 'modalSede') cerrarModalSede();
+  });
+  document.getElementById('formSede').addEventListener('submit', guardarSede);
+}
+
+async function alternarEstado(codigo) {
+  const sede = SEDES_TABLA.find(s => s.codigo === codigo);
+  if (!sede) return;
+  if (sede.activo && SEDES_TABLA.filter(s => s.activo).length <= 1) {
+    toast('Debe quedar al menos una sede activa.', 'error');
+    return;
+  }
+  if (sede.activo && !window.confirm(
+      '¿Desactivar ' + sede.nombre + '? Dejará de aparecer en los formularios, ' +
+      'pero no se borrará de la base de datos.')) return;
+
+  const { error } = await supabaseClient
+    .from('sedes')
+    .update({ activo: !sede.activo })
+    .eq('codigo', codigo);
+  if (error) { toast('No se pudo cambiar el estado: ' + error.message, 'error'); return; }
+  toast(sede.activo ? 'Sede desactivada' : 'Sede activada');
+  await cargarTodo();
+}
+
+function abrirModalSede(codigo) {
+  const sede = SEDES_TABLA.find(s => s.codigo === codigo);
+  EDITANDO = sede ? sede.codigo : null;
+  document.getElementById('modalSedeTitulo').textContent = sede ? 'Editar sede' : 'Nueva sede';
+  document.getElementById('sedeNombre').value = sede?.nombre || '';
+  document.getElementById('sedeCorto').value = sede?.nombre_corto || '';
+  document.getElementById('sedeOrden').value = sede?.orden ?? 0;
+  document.getElementById('sedeActivo').checked = sede ? !!sede.activo : true;
+  document.getElementById('modalSede').style.display = 'flex';
+}
+
+function cerrarModalSede() {
+  document.getElementById('modalSede').style.display = 'none';
+  EDITANDO = null;
+}
+
+async function guardarSede(e) {
+  e.preventDefault();
+  const payload = {
+    nombre: document.getElementById('sedeNombre').value.trim(),
+    nombre_corto: document.getElementById('sedeCorto').value.trim() || null,
+    orden: parseInt(document.getElementById('sedeOrden').value, 10) || 0,
+    activo: document.getElementById('sedeActivo').checked,
+  };
+  if (!payload.nombre) { toast('Escribe el nombre de la sede.', 'error'); return; }
+
+  let error;
+  if (EDITANDO) {
+    ({ error } = await supabaseClient.from('sedes').update(payload).eq('codigo', EDITANDO));
+  } else {
+    ({ error } = await supabaseClient.from('sedes').insert({ codigo: payload.nombre, ...payload }));
+  }
+  if (error) {
+    toast(error.code === '23505'
+      ? 'Ya existe una sede con ese nombre.'
+      : 'No se pudo guardar: ' + error.message, 'error');
+    return;
+  }
+
+  toast(EDITANDO ? 'Sede actualizada' : 'Sede creada');
+  cerrarModalSede();
+  await cargarTodo();
+}
+
+init();
+</script>
+</body>
+</html>

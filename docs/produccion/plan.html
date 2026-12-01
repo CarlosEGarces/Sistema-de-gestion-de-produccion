@@ -24,6 +24,24 @@
 .badge-incidencia { background:#FFF0E6; color:#A24B00; }
 .nota-incidencia { font-size:11px; color:#8A5000; max-width:220px; margin-top:4px; white-space:pre-wrap; }
 .acciones-item { display:flex; flex-direction:column; gap:4px; align-items:flex-end; }
+
+/* Materiales del plan */
+#materialesPanel > summary,
+#consumoPanel > summary { list-style:none; cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+#materialesPanel > summary::-webkit-details-marker,
+#consumoPanel > summary::-webkit-details-marker { display:none; }
+#materialesPanel > summary::after,
+#consumoPanel > summary::after { content:'▾'; color:var(--pink); font-size:14px; line-height:1; }
+#materialesPanel:not([open]) > summary::after,
+#consumoPanel:not([open]) > summary::after { content:'▸'; }
+.materiales-title { margin:0; padding:0; flex:1; }
+.materiales-title::after { display:none; }
+.materiales-filtro { display:inline-flex; align-items:center; gap:6px; font-size:11px; color:var(--gray); cursor:pointer; user-select:none; }
+.mat-num { text-align:right; font-variant-numeric:tabular-nums; }
+.mat-falta { color:var(--red); font-weight:700; }
+.mat-ok { color:var(--green); font-weight:600; }
+.mat-row-falta td { background:#FFF5F5; }
+.badge-falta { background:#FDEAEA; color:var(--red); }
 </style>
 </head>
 <body>
@@ -50,6 +68,46 @@
     <div class="loading-state">Cargando plan...</div>
   </div>
 
+  <details class="panel mt-16" id="materialesPanel" open>
+    <summary>
+      <span class="section-title materiales-title">Materiales del plan</span>
+      <span class="badge badge-off" id="materialesBadge">Calculando...</span>
+    </summary>
+    <div class="flex-between mt-8" style="gap:8px; flex-wrap:wrap;">
+      <div class="hint" id="materialesHint" style="margin:0;">Proyección de materia prima para los ítems pendientes.</div>
+      <label class="materiales-filtro"><input type="checkbox" id="chkSoloFaltantes"> Solo faltantes</label>
+    </div>
+    <div class="table-wrap mt-8">
+      <table>
+        <thead><tr>
+          <th>Material</th><th>Unidad</th><th class="mat-num">Necesario</th><th class="mat-num">Hay</th><th class="mat-num">Queda</th>
+        </tr></thead>
+        <tbody id="tbodyMateriales">
+          <tr><td colspan="5"><div class="loading-state">Calculando materiales...</div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </details>
+
+  <details class="panel mt-16" id="consumoPanel">
+    <summary>
+      <span class="section-title materiales-title">Consumo real del plan</span>
+      <span class="badge badge-off" id="consumoBadge">Calculando...</span>
+    </summary>
+    <div class="hint mt-8" id="consumoHint" style="margin:0;">Materia prima descontada al cargar ítems a Inventario.</div>
+    <div class="table-wrap mt-8">
+      <table>
+        <thead><tr>
+          <th>Material</th><th>Unidad</th><th class="mat-num">Consumido</th><th class="mat-num">Costo unit.</th><th class="mat-num">Costo total</th>
+        </tr></thead>
+        <tbody id="tbodyConsumo">
+          <tr><td colspan="5"><div class="loading-state">Cargando consumo...</div></td></tr>
+        </tbody>
+        <tfoot id="tfootConsumo"></tfoot>
+      </table>
+    </div>
+  </details>
+
   <div class="section-title mt-24">Pedidos para esta fecha</div>
   <div id="pedidosDelDia"><div class="loading-state">Cargando...</div></div>
 
@@ -70,10 +128,7 @@
         </div>
         <div class="field">
           <label>Sede</label>
-          <select id="itemSede" required>
-            <option value="Orinokia">CC Orinokia Mall</option>
-            <option value="VillaAlianza">Villa Alianza</option>
-          </select>
+          <select id="itemSede" required></select>
         </div>
         <div class="field">
           <label>Cantidad planificada</label>
@@ -188,12 +243,15 @@ let PLAN = null;
 let ITEMS = [];
 let RECETAS = [];
 let STOCK_PRODUCTO = {}; // `${receta_id}|${sede}` -> cantidad ya en exhibición
+let MATERIALES = [];
+let CONSUMOS = [];
+let SOLO_FALTANTES = false;
 
 async function init() {
   const ctx = await requireSession();
   if (!ctx) return;
   pintarUsuario(ctx.perfil, 'userBox');
-  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede === 'Orinokia') {
+  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede) {
     document.querySelector('.container').innerHTML = '<div class="empty-state">No tienes acceso a este módulo.</div>';
     return;
   }
@@ -201,6 +259,8 @@ async function init() {
   ES_ADMIN = ctx.perfil.rol === 'administrador';
   const { data: { session } } = await supabaseClient.auth.getSession();
   SESSION = session;
+  await cargarSedes();
+  document.getElementById('itemSede').innerHTML = opcionesSedeHtml();
 
   if (!PLAN_ID) {
     document.getElementById('cabeceraPanel').innerHTML = '<div class="empty-state">Falta el id del plan.</div>';
@@ -284,7 +344,7 @@ async function cargarPedidosDelDia() {
     return `<div class="pedido-mini ${vinculado ? 'vinculado' : ''}">
       <div>
         <strong>${nombreProducto}</strong> <span class="hint">× ${p.cantidad}</span>
-        <div class="hint">👤 ${escapeHtml(p.clientes?.nombre || '—')} · ${p.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}</div>
+        <div class="hint">👤 ${escapeHtml(p.clientes?.nombre || '—')} · ${nombreSede(p.sede)}</div>
         ${p.notas ? `<div class="hint">📝 ${escapeHtml(p.notas)}</div>` : ''}
         <span class="tag-pedido">${p.estado}</span>
       </div>
@@ -330,6 +390,8 @@ async function cargarItems() {
   ITEMS = data || [];
   await cargarStockProducto();
   renderItems();
+  await cargarMateriales();
+  await cargarConsumos();
 }
 
 // Stock ya existente en exhibición (lotes activos) por receta + sede, para saber
@@ -381,7 +443,7 @@ function renderItems() {
     <tr>
       <td class="wrap">${escapeHtml(it.recetas?.nombre || '—')}
         ${it.pedido_id ? `<div class="tag-pedido">🛍️ ${escapeHtml(it.pedidos?.clientes?.nombre || 'pedido')}</div>` : ''}</td>
-      <td>${it.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}</td>
+      <td>${nombreSede(it.sede)}</td>
       <td>${it.cantidad_planificada}</td>
       <td>${enInventario}</td>
       <td><strong>${aProducir}</strong></td>
@@ -403,6 +465,7 @@ function renderItems() {
       if (error) { toast('No se pudo guardar: ' + error.message, 'error'); return; }
       const item = ITEMS.find(i => i.id === id);
       if (item) item.cantidad_producida = valor;
+      await cargarMateriales();
       toast('Cantidad producida guardada');
     });
   });
@@ -415,6 +478,153 @@ function renderItems() {
   tbody.querySelectorAll('.borrar-nota-btn').forEach(b => {
     b.addEventListener('click', () => borrarNotaIncidencia(b.dataset.id));
   });
+}
+
+/* ── MATERIALES DEL PLAN ── */
+
+async function cargarMateriales() {
+  const tbody = document.getElementById('tbodyMateriales');
+  if (!tbody) return;
+  const badge = document.getElementById('materialesBadge');
+  const hint = document.getElementById('materialesHint');
+
+  const { data, error } = await supabaseClient.rpc('materiales_plan', { p_plan_id: PLAN_ID });
+  if (error) {
+    MATERIALES = [];
+    badge.className = 'badge badge-falta';
+    badge.textContent = 'No disponible';
+    hint.textContent = 'No se pudo calcular la proyección de materiales.';
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">No se pudo calcular la proyección. Verifica que la migración <code>materiales_plan.sql</code> esté aplicada en Supabase.<br><span class="hint">' + escapeHtml(error.message) + '</span></div></td></tr>';
+    return;
+  }
+  MATERIALES = data || [];
+  renderMateriales();
+}
+
+function renderMateriales() {
+  const tbody = document.getElementById('tbodyMateriales');
+  const badge = document.getElementById('materialesBadge');
+  const hint = document.getElementById('materialesHint');
+  if (!tbody || !badge || !hint) return;
+
+  const pendientes = ITEMS.filter(i =>
+    !i.cargado_a_inventario && !i.incidencia_tipo &&
+    (i.cantidad_producida ?? i.cantidad_planificada) > 0
+  ).length;
+
+  if (!MATERIALES.length) {
+    badge.className = 'badge badge-ok';
+    badge.textContent = 'Sin pendientes';
+    hint.textContent = pendientes
+      ? 'Los productos pendientes no tienen ingredientes configurados en su receta.'
+      : 'No hay productos pendientes por cargar: los materiales ya se descontaron o no se van a producir.';
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">No hay materiales por consumir.</div></td></tr>';
+    return;
+  }
+
+  const faltantes = MATERIALES.filter(m => Number(m.quedaria) < 0);
+  if (faltantes.length) {
+    badge.className = 'badge badge-falta';
+    badge.textContent = 'Faltan ' + faltantes.length + ' material' + (faltantes.length === 1 ? '' : 'es');
+  } else {
+    badge.className = 'badge badge-ok';
+    badge.textContent = MATERIALES.length + ' material' + (MATERIALES.length === 1 ? '' : 'es') + ' · stock suficiente';
+  }
+
+  hint.textContent = pendientes
+    ? 'Calculado con ' + pendientes + ' producto' + (pendientes === 1 ? '' : 's') + ' pendiente' + (pendientes === 1 ? '' : 's') + '. Los ya cargados o con incidencia no se incluyen.'
+    : 'No hay productos pendientes por cargar.';
+
+  const visibles = SOLO_FALTANTES ? faltantes : MATERIALES;
+  if (!visibles.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">Ningún material está por debajo del stock necesario.</div></td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = visibles.map(m => {
+    const necesario = Number(m.necesario) || 0;
+    const hay = Number(m.stock_actual) || 0;
+    const queda = Number(m.quedaria) || 0;
+    const falta = queda < 0;
+    return '<tr class="' + (falta ? 'mat-row-falta' : '') + '">' +
+      '<td class="wrap">' + escapeHtml(m.ingrediente) + '</td>' +
+      '<td>' + escapeHtml(m.unidad) + '</td>' +
+      '<td class="mat-num">' + formatearCantidad(necesario) + '</td>' +
+      '<td class="mat-num">' + formatearCantidad(hay) + '</td>' +
+      '<td class="mat-num ' + (falta ? 'mat-falta' : 'mat-ok') + '">' + formatearCantidad(queda) + '</td>' +
+    '</tr>';
+  }).join('');
+}
+
+/* ── CONSUMO REAL DEL PLAN ── */
+
+async function cargarConsumos() {
+  const tbody = document.getElementById('tbodyConsumo');
+  if (!tbody) return;
+  const badge = document.getElementById('consumoBadge');
+  const hint = document.getElementById('consumoHint');
+  const tfoot = document.getElementById('tfootConsumo');
+
+  const { data, error } = await supabaseClient.rpc('consumos_plan', { p_plan_id: PLAN_ID });
+  if (error) {
+    CONSUMOS = [];
+    badge.className = 'badge badge-falta';
+    badge.textContent = 'No disponible';
+    hint.textContent = 'No se pudo cargar el consumo real del plan.';
+    tfoot.innerHTML = '';
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">Verifica que la migración <code>consumos_plan.sql</code> esté aplicada en Supabase.<br><span class="hint">' + escapeHtml(error.message) + '</span></div></td></tr>';
+    return;
+  }
+  CONSUMOS = data || [];
+  renderConsumos();
+}
+
+function renderConsumos() {
+  const tbody = document.getElementById('tbodyConsumo');
+  const badge = document.getElementById('consumoBadge');
+  const hint = document.getElementById('consumoHint');
+  const tfoot = document.getElementById('tfootConsumo');
+  if (!tbody || !badge || !hint || !tfoot) return;
+
+  const cargados = ITEMS.filter(i => i.cargado_a_inventario).length;
+
+  if (!CONSUMOS.length) {
+    badge.className = 'badge badge-off';
+    badge.textContent = 'Sin consumos';
+    hint.textContent = cargados
+      ? 'Los productos cargados no tienen ingredientes configurados en su receta.'
+      : 'Todavía no se cargó ningún ítem a Inventario. Aquí se acumulará lo que se descuente.';
+    tfoot.innerHTML = '';
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">Aún no se ha descontado materia prima de este plan.</div></td></tr>';
+    return;
+  }
+
+  const total = CONSUMOS.reduce((s, m) => s + (Number(m.costo_total) || 0), 0);
+  badge.className = 'badge badge-ok';
+  badge.textContent = CONSUMOS.length + ' material' + (CONSUMOS.length === 1 ? '' : 'es') + ' · ' + formatearMoneda(total);
+  hint.textContent = 'Materia prima descontada al cargar ' + cargados + ' producto' + (cargados === 1 ? '' : 's') + ' a Inventario. Se reinicia al repetir el plan.';
+
+  tbody.innerHTML = CONSUMOS.map(m => {
+    return '<tr>' +
+      '<td class="wrap">' + escapeHtml(m.ingrediente) + '</td>' +
+      '<td>' + escapeHtml(m.unidad) + '</td>' +
+      '<td class="mat-num">' + formatearCantidad(Number(m.cantidad) || 0) + '</td>' +
+      '<td class="mat-num">' + formatearMoneda(m.costo_unitario) + '</td>' +
+      '<td class="mat-num">' + formatearMoneda(m.costo_total) + '</td>' +
+    '</tr>';
+  }).join('');
+
+  tfoot.innerHTML = '<tr><td colspan="4" class="mat-num"><strong>Total consumido</strong></td>' +
+    '<td class="mat-num"><strong>' + formatearMoneda(total) + '</strong></td></tr>';
+}
+
+function formatearMoneda(n) {
+  return '$' + (Number(n) || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatearCantidad(n) {
+  const v = Math.abs(n) < 1e-9 ? 0 : n;
+  return Number(v).toLocaleString('es-VE', { maximumFractionDigits: 3 });
 }
 
 function formatearFechaCorta(iso) {
@@ -439,9 +649,14 @@ document.getElementById('btnCargarTodo').addEventListener('click', async () => {
     (i.cantidad_producida ?? i.cantidad_planificada) > 0);
   if (!pendientes.length) { toast('No hay ítems pendientes por cargar'); return; }
 
+  const faltantesStock = MATERIALES.filter(m => Number(m.quedaria) < 0);
+  const avisoStock = faltantesStock.length
+    ? '\n\n⚠ Hay ' + faltantesStock.length + ' material(es) sin stock suficiente y quedarán en negativo.'
+    : '';
   const ok = window.confirm(
-    `Vas a confirmar ${pendientes.length} producto(s). Se crearán los lotes y se descontarán ` +
-    `de Inventario los ingredientes usados en cada receta (cantidad producida × receta).\n\n¿Continuar?`
+    'Vas a confirmar ' + pendientes.length + ' producto(s). Se crearán los lotes y se descontarán ' +
+    'de Inventario los ingredientes usados en cada receta (cantidad producida × receta).' +
+    avisoStock + '\n\n¿Continuar?'
   );
   if (!ok) return;
 
@@ -468,7 +683,7 @@ function abrirModalIncidencia(itemId) {
   if (!item) return;
   ITEM_INCIDENCIA = item;
   document.getElementById('incidenciaProducto').textContent =
-    `${item.recetas?.nombre || 'Receta'} · ${item.sede} · ${item.cantidad_planificada} planificado(s)`;
+    `${item.recetas?.nombre || 'Receta'} · ${nombreSede(item.sede, false)} · ${item.cantidad_planificada} planificado(s)`;
   document.getElementById('formIncidencia').reset();
   document.getElementById('modalIncidencia').style.display = 'flex';
 }
@@ -622,6 +837,11 @@ function escapeHtml(str) {
   div.textContent = str == null ? '' : String(str);
   return div.innerHTML;
 }
+
+document.getElementById('chkSoloFaltantes').addEventListener('change', (e) => {
+  SOLO_FALTANTES = e.target.checked;
+  renderMateriales();
+});
 
 init();
 </script>

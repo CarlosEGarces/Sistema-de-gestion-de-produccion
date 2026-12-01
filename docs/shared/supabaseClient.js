@@ -15,7 +15,7 @@ const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_
 
 /**
  * Ruta relativa a la raíz del módulo (Gestion_Produccion/) desde la página actual.
- * Las páginas de nivel raíz (login.html, home.html) usan '', las de subcarpetas
+ * Las páginas de nivel raíz (index.html, home.html) usan '', las de subcarpetas
  * (recetas/*.html) usan '../'.
  */
 function rutaBase() {
@@ -24,13 +24,21 @@ function rutaBase() {
 }
 
 /**
- * Exige una sesión activa; si no existe, redirige a login.html.
+ * Ruta al formulario de acceso. index.html es el login del sistema.
+ * Centralizada para no repetir el nombre en cada redirección.
+ */
+function rutaLogin() {
+  return rutaBase() + 'index.html';
+}
+
+/**
+ * Exige una sesión activa; si no existe, redirige al acceso (index.html).
  * Devuelve { session, perfil } donde perfil viene de la tabla `perfiles`.
  */
 async function requireSession() {
   const { data: { session } } = await supabaseClient.auth.getSession();
   if (!session) {
-    location.href = rutaBase() + 'login.html';
+    location.href = rutaLogin();
     return null;
   }
 
@@ -42,7 +50,7 @@ async function requireSession() {
 
   if (error || !perfil || !perfil.activo) {
     await supabaseClient.auth.signOut();
-    location.href = rutaBase() + 'login.html';
+    location.href = rutaLogin();
     return null;
   }
 
@@ -65,8 +73,66 @@ function pintarUsuario(perfil, elId) {
   `;
   document.getElementById('btnLogout').addEventListener('click', async () => {
     await supabaseClient.auth.signOut();
-    location.href = rutaBase() + 'login.html';
+    location.href = rutaLogin();
   });
+}
+
+/** Catálogo de sedes cargado desde public.sedes (ver docs/migrations/sedes.sql). */
+let SEDES = new Map();
+
+/** Fallback mientras no se ejecute la migración: mantiene la app usable. */
+const SEDES_FALLBACK = [
+  { codigo: 'Orinokia', nombre: 'CC Orinokia Mall', nombre_corto: 'CC Orinokia', activo: true, orden: 1 },
+  { codigo: 'VillaAlianza', nombre: 'Villa Alianza', nombre_corto: 'Villa Alianza', activo: true, orden: 2 },
+];
+
+async function cargarSedes() {
+  const { data, error } = await supabaseClient
+    .from('sedes')
+    .select('codigo, nombre, nombre_corto, activo, orden')
+    .order('orden');
+  if (error) {
+    console.warn('No se pudo cargar el catálogo de sedes:', error.message);
+    SEDES = new Map();
+  } else {
+    SEDES = new Map((data || []).map(s => [s.codigo, s]));
+  }
+  return SEDES;
+}
+
+function listaSedes() {
+  return SEDES.size ? [...SEDES.values()] : SEDES_FALLBACK;
+}
+
+function sedesActivas() {
+  return listaSedes().filter(s => s.activo !== false);
+}
+
+function codigoSedePorDefecto() {
+  return sedesActivas()[0]?.codigo || '';
+}
+
+function nombreSede(codigo, corto = true) {
+  const s = listaSedes().find(x => x.codigo === codigo);
+  if (!s) return codigo || '—';
+  return corto ? (s.nombre_corto || s.nombre) : s.nombre;
+}
+
+function escSede(v) {
+  const d = document.createElement('div');
+  d.textContent = v == null ? '' : String(v);
+  return d.innerHTML;
+}
+
+/** Opciones de <select> para sedes. incluirTodas agrega "Todas (sin asignar)". */
+function opcionesSedeHtml(seleccionada, { incluirTodas = false, soloActivas = true } = {}) {
+  let html = incluirTodas
+    ? '<option value=""' + (!seleccionada ? ' selected' : '') + '>Todas (sin asignar)</option>'
+    : '';
+  for (const s of (soloActivas ? sedesActivas() : listaSedes())) {
+    html += '<option value="' + escSede(s.codigo) + '"' + (s.codigo === seleccionada ? ' selected' : '') + '>' + escSede(s.nombre) + '</option>';
+  }
+  return html;
 }
 
 /**
@@ -95,7 +161,7 @@ async function verificarAlertasInventario(perfil) {
       await crearAlertaSiNoExiste({
         tipo: 'vencimiento',
         nivel: dias >= umbral * 2 ? 'critica' : 'advertencia',
-        mensaje: `${lote.recetas?.nombre || 'Producto'} lleva ${dias} día(s) en exhibición (${lote.sede})`,
+        mensaje: `${lote.recetas?.nombre || 'Producto'} lleva ${dias} día(s) en exhibición (${nombreSede(lote.sede, true)})`,
         modulo: 'inventario',
         referencia_id: lote.id,
       });

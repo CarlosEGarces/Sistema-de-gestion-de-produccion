@@ -82,6 +82,16 @@
       <div class="module-name">Reportes</div>
       <div class="module-desc">Rentabilidad, consumo y rotación</div>
     </a>
+    <a class="module-card" href="sedes/index.html" style="text-decoration:none;" id="cardSedes">
+      <div class="module-icon">📍</div>
+      <div class="module-name">Sedes</div>
+      <div class="module-desc">Catálogo de puntos de venta</div>
+    </a>
+    <a class="module-card" href="clientes/index.html" style="text-decoration:none;" id="cardClientes">
+      <div class="module-icon">👥</div>
+      <div class="module-name">Clientes</div>
+      <div class="module-desc">Nombre, cédula y teléfono</div>
+    </a>
     <a class="module-card" href="administracion/index.html" style="text-decoration:none;" id="cardAdmin">
       <div class="module-icon">⚙️</div>
       <div class="module-name">Administración</div>
@@ -112,12 +122,14 @@ let PUEDE_RESOLVER = false;
   if (!esAdmin) {
     document.getElementById('cardAdmin').style.display = 'none';
     document.getElementById('cardLogs').style.display = 'none';
+    document.getElementById('cardSedes').style.display = 'none';
+    document.getElementById('cardClientes').style.display = 'none';
   }
   if (esTrabajador) {
     document.getElementById('cardEscandallo').style.display = 'none';
     document.getElementById('cardReportes').style.display = 'none';
   }
-  if (esTrabajador && ctx.perfil.sede === 'Orinokia') {
+  if (esTrabajador && ctx.perfil.sede) {
     document.getElementById('cardRecetas').style.display = 'none';
     document.getElementById('cardProduccion').style.display = 'none';
   }
@@ -128,6 +140,7 @@ let PUEDE_RESOLVER = false;
     cargarIncidencias();
   }
 
+  await cargarSedes();
   await verificarAlertasInventario(ctx.perfil);
   cargarAlertas();
   cargarTasa();

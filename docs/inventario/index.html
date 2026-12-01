@@ -54,10 +54,7 @@
           </div>
           <div class="field">
             <label>Sede</label>
-            <select id="loteSede" required>
-              <option value="Orinokia">CC Orinokia Mall</option>
-              <option value="VillaAlianza">Villa Alianza</option>
-            </select>
+            <select id="loteSede" required></select>
           </div>
         </div>
         <div class="field-row">
@@ -177,6 +174,10 @@
         <label>Cantidad a enviar</label>
         <input type="number" id="envioCantidad" min="1" step="1" required>
       </div>
+      <div class="field">
+        <label>Sede de destino</label>
+        <select id="envioSede" required></select>
+      </div>
       <div class="hint">La fecha de fabricación no cambia al viajar — el reloj de vencimiento sigue contando desde que se hizo.</div>
       <div class="flex gap-8 mt-16">
         <button type="submit" class="btn btn-primary">Confirmar envío</button>
@@ -243,6 +244,8 @@ async function init() {
   ES_TRABAJADOR = PERFIL.rol === 'trabajador';
   const { data: { session } } = await supabaseClient.auth.getSession();
   SESSION = session;
+  await cargarSedes();
+  document.getElementById('loteSede').innerHTML = opcionesSedeHtml();
 
   document.getElementById('btnNuevoLote').style.display = PUEDE_ESCRIBIR ? '' : 'none';
   document.getElementById('btnNuevoMov').style.display = PUEDE_ESCRIBIR ? '' : 'none';
@@ -251,7 +254,7 @@ async function init() {
     document.getElementById('tabBtnMasivos').style.display = 'none';
     document.getElementById('tabBtnTransferencias').style.display = 'none';
   }
-  if (ES_TRABAJADOR && PERFIL.sede === 'Orinokia') {
+  if (ES_TRABAJADOR && PERFIL.sede) {
     document.getElementById('tabBtnMateria').style.display = 'none';
   }
   document.getElementById('loteFecha').value = new Date().toISOString().slice(0, 10);
@@ -263,12 +266,12 @@ async function init() {
   document.getElementById('umbralGlobal').textContent = PARAMS_INV?.dias_alerta_exhibicion ?? '—';
 
   await Promise.all([cargarRecetasParaSelect(), cargarLotes(), cargarIngredientes()]);
-  verificarAlertasInventario(PERFIL);
+  await verificarAlertasInventario(PERFIL);
 }
 
 function cambiarTab(tab) {
   if (ES_TRABAJADOR && (tab === 'masivos' || tab === 'transferencias')) return;
-  if (ES_TRABAJADOR && tab === 'materia' && PERFIL.sede === 'Orinokia') return;
+  if (ES_TRABAJADOR && tab === 'materia' && PERFIL.sede) return;
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('activo', b.dataset.tab === tab));
   document.getElementById('tabTerminados').style.display = tab === 'terminados' ? '' : 'none';
   document.getElementById('tabMateria').style.display = tab === 'materia' ? '' : 'none';
@@ -320,7 +323,7 @@ function renderLotes() {
 
     return `<tr>
       <td class="wrap">${escapeHtml(l.recetas?.nombre || '—')}</td>
-      <td>${l.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}</td>
+      <td>${nombreSede(l.sede)}</td>
       <td>${l.cantidad}</td>
       <td>${l.fecha_ingreso}</td>
       <td>${dias} día(s) <span class="hint">(umbral ${umbral})</span></td>
@@ -368,7 +371,7 @@ function abrirModalRetiro(loteId) {
   const dias = Math.floor((Date.now() - new Date(lote.fecha_ingreso + 'T00:00:00').getTime()) / 86400000);
   const umbral = Number(lote.recetas?.dias_alerta_exhibicion || DIAS_EXHIBICION_PERDIDA);
   document.getElementById('retiroProductoTexto').textContent =
-    `${lote.recetas?.nombre || 'Producto'} · ${lote.cantidad} und. · ${lote.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'} · ` +
+    `${lote.recetas?.nombre || 'Producto'} · ${lote.cantidad} und. · ${nombreSede(lote.sede)} · ` +
     `fabricado el ${lote.fecha_ingreso}`;
   document.getElementById('retiroInfo').textContent =
     dias > umbral
@@ -428,16 +431,23 @@ document.getElementById('formRetiro').addEventListener('submit', async (e) => {
 /* ── ENVIAR PRODUCTO A OTRA SEDE ── */
 
 let ENVIO_LOTE = null;
-const OTRA_SEDE = { Orinokia: 'VillaAlianza', VillaAlianza: 'Orinokia' };
 
 function abrirModalEnvio(loteId) {
   const lote = LOTES.find(l => l.id === loteId);
   if (!lote) return;
   ENVIO_LOTE = lote;
-  const destino = OTRA_SEDE[lote.sede];
+  const destinos = sedesActivas().filter(s => s.codigo !== lote.sede);
+  if (!destinos.length) {
+    toast('No hay otra sede activa para enviar este producto.', 'error');
+    return;
+  }
+  document.getElementById('envioSede').innerHTML = destinos.map(s =>
+    '<option value="' + escSede(s.codigo) + '">' + escSede(s.nombre) + '</option>'
+  ).join('');
+  const destino = destinos[0].codigo;
   document.getElementById('envioOrigenTexto').textContent =
-    `${lote.recetas?.nombre || 'Producto'}: hay ${lote.cantidad} en ${lote.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}. ` +
-    `Se enviará a ${destino === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}.`;
+    `${lote.recetas?.nombre || 'Producto'}: hay ${lote.cantidad} en ${nombreSede(lote.sede)}. ` +
+    `Se enviará a ${nombreSede(destino)}.`;
   document.getElementById('envioCantidad').max = lote.cantidad;
   document.getElementById('envioCantidad').value = lote.cantidad;
   document.getElementById('modalEnvio').style.display = 'flex';
@@ -457,12 +467,16 @@ document.getElementById('formEnvio').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!ENVIO_LOTE) return;
   const cantidad = parseInt(document.getElementById('envioCantidad').value, 10);
-  const destino = OTRA_SEDE[ENVIO_LOTE.sede];
+  const destino = document.getElementById('envioSede').value;
+  if (!destino || destino === ENVIO_LOTE.sede) {
+    toast('Elige una sede de destino diferente.', 'error');
+    return;
+  }
 
   const ok = window.confirm(
     `¿Enviar ${cantidad} de "${ENVIO_LOTE.recetas?.nombre || 'producto'}" desde ` +
-    `${ENVIO_LOTE.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'} hacia ` +
-    `${destino === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}?`
+    `${nombreSede(ENVIO_LOTE.sede)} hacia ` +
+    `${nombreSede(destino)}?`
   );
   if (!ok) return;
 
@@ -500,8 +514,8 @@ async function cargarTransferencias() {
       <td>${new Date(t.created_at).toLocaleString('es-VE', { dateStyle: 'short', timeStyle: 'short' })}</td>
       <td class="wrap">${escapeHtml(t.recetas?.nombre || '—')}</td>
       <td>${t.cantidad}</td>
-      <td>${t.sede_origen === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}</td>
-      <td>${t.sede_destino === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}</td>
+      <td>${nombreSede(t.sede_origen)}</td>
+      <td>${nombreSede(t.sede_destino)}</td>
       <td class="wrap">${escapeHtml(t.perfiles?.nombre || '—')}</td>
     </tr>
   `).join('');

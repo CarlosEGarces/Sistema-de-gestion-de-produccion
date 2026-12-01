@@ -69,6 +69,7 @@ async function init() {
     return;
   }
 
+  await cargarSedes();
   await cargarPerfiles();
 }
 
@@ -86,8 +87,6 @@ async function cargarPerfiles() {
   render(data);
 }
 
-const SEDE_LABEL = { Orinokia: 'CC Orinokia', VillaAlianza: 'Villa Alianza' };
-
 function render(lista) {
   const tbody = document.getElementById('tbody');
   if (!lista.length) {
@@ -97,11 +96,7 @@ function render(lista) {
   tbody.innerHTML = lista.map(p => {
     const esYo = p.id === MI_ID;
     const opciones = ROLES.map(r => `<option value="${r}" ${r === p.rol ? 'selected' : ''}>${capitalizar(r)}</option>`).join('');
-    const opcionesSede = `
-      <option value="" ${!p.sede ? 'selected' : ''}>Todas (sin asignar)</option>
-      <option value="Orinokia" ${p.sede === 'Orinokia' ? 'selected' : ''}>CC Orinokia</option>
-      <option value="VillaAlianza" ${p.sede === 'VillaAlianza' ? 'selected' : ''}>Villa Alianza</option>
-    `;
+    const opcionesSede = opcionesSedeHtml(p.sede, { incluirTodas: true, soloActivas: false });
     return `
     <tr data-id="${p.id}">
       <td class="wrap">${escapeHtml(p.nombre)}${esYo ? ' <span class="hint">(tú)</span>' : ''}</td>
@@ -132,7 +127,8 @@ function render(lista) {
       const { error } = await supabaseClient.from('perfiles').update({ rol }).eq('id', id);
       if (error) {
         toast('No se pudo cambiar el rol: ' + error.message, 'error');
-        await cargarPerfiles();
+        await cargarSedes();
+  await cargarPerfiles();
         return;
       }
       toast('Rol actualizado');
@@ -146,7 +142,8 @@ function render(lista) {
       const { error } = await supabaseClient.from('perfiles').update({ sede }).eq('id', id);
       if (error) {
         toast('No se pudo cambiar la sede: ' + error.message, 'error');
-        await cargarPerfiles();
+        await cargarSedes();
+  await cargarPerfiles();
         return;
       }
       toast('Sede actualizada');
@@ -164,7 +161,8 @@ function render(lista) {
         return;
       }
       toast(nuevoEstado ? 'Cuenta activada' : 'Cuenta desactivada');
-      await cargarPerfiles();
+      await cargarSedes();
+  await cargarPerfiles();
     });
   });
 }

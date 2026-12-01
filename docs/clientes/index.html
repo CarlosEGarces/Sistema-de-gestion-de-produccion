@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Clientes — Gestión de Producción</title>
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,400;0,600;0,700;1,400&family=Poppins:wght@300;400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.cdnfonts.com/css/angel-club" rel="stylesheet">
+<link rel="stylesheet" href="../shared/style.css">
+<link rel="icon" type="image/png" href="../shared/img/favicon.png">
+<link rel="manifest" href="../manifest.json">
+<link rel="apple-touch-icon" href="../shared/img/icon-192.png">
+<meta name="theme-color" content="#1A1A2E">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-stripe"></div>
+  <img src="../shared/img/logo.png" alt="Antojito's Cakes" class="header-logo">
+  <div class="header-title">Clientes</div>
+  <div class="header-sub">Directorio de clientes</div>
+  <div class="header-user" id="userBox"></div>
+</div>
+
+<div class="container">
+  <div class="flex-between mt-8" style="flex-wrap:wrap; gap:8px;">
+    <a href="../home.html" class="btn btn-outline btn-sm">← Módulos</a>
+    <button class="btn btn-primary btn-sm" id="btnNuevoCliente" style="display:none;">+ Nuevo cliente</button>
+  </div>
+
+  <div class="hint mt-16">
+    Catálogo único de clientes. La <strong>cédula es obligatoria y única</strong> (no importa
+    mayúsculas ni espacios); el teléfono también es único. Así se reutiliza al mismo cliente
+    al crear pedidos y la base queda lista para facturación. Los clientes con pedidos no se borran.
+  </div>
+
+  <div class="field mt-16" style="max-width:360px;">
+    <label for="buscarCliente">Buscar</label>
+    <input type="search" id="buscarCliente" placeholder="Nombre, cédula o teléfono">
+  </div>
+
+  <div class="table-wrap mt-16">
+    <table>
+      <thead><tr>
+        <th>Nombre</th><th>Cédula</th><th>Teléfono</th><th>Pedidos</th><th></th>
+      </tr></thead>
+      <tbody id="tbody">
+        <tr><td colspan="5"><div class="loading-state">Cargando...</div></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="modalCliente" style="display:none;">
+  <div class="modal-card" style="max-width:560px;">
+    <button type="button" class="modal-close" id="btnCerrarModalCliente">✕</button>
+    <div class="section-title" style="padding-top:0;" id="modalClienteTitulo">Nuevo cliente</div>
+    <form id="formCliente">
+      <input type="hidden" id="clienteId">
+      <div class="field">
+        <label for="cliNombre">Nombre</label>
+        <input type="text" id="cliNombre" required>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="cliCedula">Cédula</label>
+          <input type="text" id="cliCedula" placeholder="Ej: V-12345678"
+                 required minlength="4" maxlength="20">
+        </div>
+        <div class="field">
+          <label for="cliTelefono">Teléfono</label>
+          <input type="tel" id="cliTelefono" placeholder="0414-1234567"
+                 pattern="[0-9+()\s-]{7,20}" maxlength="20"
+                 title="Solo números, espacios, guiones, paréntesis o +. Entre 7 y 20 caracteres.">
+        </div>
+      </div>
+      <div class="field">
+        <label for="cliNotas">Notas (opcional)</label>
+        <textarea id="cliNotas" rows="3"></textarea>
+      </div>
+      <div class="flex gap-8 mt-16">
+        <button type="submit" class="btn btn-primary">Guardar</button>
+        <button type="button" class="btn btn-outline" id="btnCancelarCliente">Cancelar</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="../shared/supabaseClient.js"></script>
+<script>
+let CLIENTES = [];
+let PEDIDOS_POR_CLIENTE = new Map();
+let FILTRO = '';
+
+async function init() {
+  const ctx = await requireSession();
+  if (!ctx) return;
+  pintarUsuario(ctx.perfil, 'userBox');
+  if (!tieneRol(ctx.perfil, ['administrador'])) {
+    document.querySelector('.container').innerHTML =
+      '<div class="empty-state">No tienes acceso a este módulo.</div>';
+    return;
+  }
+  document.getElementById('btnNuevoCliente').style.display = '';
+  configurarModal();
+  await cargarTodo();
+}
+
+async function cargarTodo() {
+  const { data, error } = await supabaseClient
+    .from('clientes')
+    .select('id, nombre, cedula, telefono, notas')
+    .order('nombre');
+  if (error) {
+    document.getElementById('tbody').innerHTML =
+      '<tr><td colspan="5"><div class="empty-state">No se pudo cargar: ' +
+      escapeHtml(error.message) + '</div></td></tr>';
+    return;
+  }
+  CLIENTES = data || [];
+  const { data: pedidos } = await supabaseClient.from('pedidos').select('cliente_id');
+  PEDIDOS_POR_CLIENTE = new Map();
+  for (const p of (pedidos || [])) {
+    PEDIDOS_POR_CLIENTE.set(p.cliente_id, (PEDIDOS_POR_CLIENTE.get(p.cliente_id) || 0) + 1);
+  }
+  render();
+}
+
+function render() {
+  const tbody = document.getElementById('tbody');
+  const q = FILTRO.toLowerCase();
+  const filtrados = CLIENTES.filter(c =>
+    !q || [c.nombre, c.cedula, c.telefono].some(v => (v || '').toLowerCase().includes(q)));
+
+  if (!filtrados.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">' +
+      (CLIENTES.length ? 'No hay clientes que coincidan.' : 'No hay clientes registrados.') +
+      '</div></td></tr>';
+    return;
+  }
+  tbody.innerHTML = filtrados.map(c => {
+    const n = PEDIDOS_POR_CLIENTE.get(c.id) || 0;
+    return `
+      <tr>
+        <td class="wrap">${escapeHtml(c.nombre)}</td>
+        <td>${c.cedula ? '<code>' + escapeHtml(c.cedula) + '</code>' : '—'}</td>
+        <td>${escapeHtml(c.telefono || '—')}</td>
+        <td>${n ? '<span class="badge badge-ok">' + n + '</span>' : '—'}</td>
+        <td class="flex gap-8">
+          <button class="btn btn-outline btn-sm editar-btn" data-id="${escapeHtml(c.id)}">Editar</button>
+          <button class="btn btn-outline btn-sm borrar-btn" data-id="${escapeHtml(c.id)}"
+                  ${n ? `disabled title="No se puede borrar: tiene ${n} pedido(s)"` : ''}>Borrar</button>
+        </td>
+      </tr>`;
+  }).join('');
+  tbody.querySelectorAll('.editar-btn').forEach(b =>
+    b.addEventListener('click', () => abrirModalCliente(b.dataset.id)));
+  tbody.querySelectorAll('.borrar-btn').forEach(b =>
+    b.addEventListener('click', () => borrarCliente(b.dataset.id)));
+}
+
+function escapeHtml(str) {
+  const div = document.createElement('div');
+  div.textContent = str == null ? '' : String(str);
+  return div.innerHTML;
+}
+
+function configurarModal() {
+  document.getElementById('btnNuevoCliente').addEventListener('click', () => abrirModalCliente(null));
+  document.getElementById('btnCancelarCliente').addEventListener('click', cerrarModalCliente);
+  document.getElementById('btnCerrarModalCliente').addEventListener('click', cerrarModalCliente);
+  document.getElementById('modalCliente').addEventListener('click', (e) => {
+    if (e.target.id === 'modalCliente') cerrarModalCliente();
+  });
+  document.getElementById('buscarCliente').addEventListener('input', (e) => {
+    FILTRO = e.target.value.trim();
+    render();
+  });
+  document.getElementById('formCliente').addEventListener('submit', guardarCliente);
+}
+
+function abrirModalCliente(id) {
+  const c = CLIENTES.find(x => x.id === id);
+  document.getElementById('modalClienteTitulo').textContent = c ? 'Editar cliente' : 'Nuevo cliente';
+  document.getElementById('clienteId').value = c?.id || '';
+  document.getElementById('cliNombre').value = c?.nombre || '';
+  document.getElementById('cliCedula').value = c?.cedula || '';
+  document.getElementById('cliTelefono').value = c?.telefono || '';
+  document.getElementById('cliNotas').value = c?.notas || '';
+  document.getElementById('modalCliente').style.display = 'flex';
+}
+
+function cerrarModalCliente() {
+  document.getElementById('modalCliente').style.display = 'none';
+}
+
+async function guardarCliente(e) {
+  e.preventDefault();
+  const id = document.getElementById('clienteId').value;
+  const payload = {
+    nombre: document.getElementById('cliNombre').value.trim(),
+    cedula: document.getElementById('cliCedula').value.trim() || null,
+    telefono: document.getElementById('cliTelefono').value.trim() || null,
+    notas: document.getElementById('cliNotas').value.trim() || null,
+  };
+  if (!payload.nombre) { toast('Escribe el nombre del cliente.', 'error'); return; }
+  if (!payload.cedula) { toast('La cédula es obligatoria.', 'error'); return; }
+  if (payload.cedula.length < 4 || payload.cedula.length > 20) {
+    toast('La cédula debe tener entre 4 y 20 caracteres.', 'error');
+    return;
+  }
+  if (payload.telefono && !/^[0-9+()\s-]{7,20}$/.test(payload.telefono)) {
+    toast('Teléfono inválido: solo números, espacios, guiones, paréntesis o +', 'error');
+    return;
+  }
+
+  const query = supabaseClient.from('clientes');
+  const { error } = id ? await query.update(payload).eq('id', id) : await query.insert(payload);
+  if (error) {
+    toast(error.code === '23505'
+      ? 'Ya existe otro cliente con esa cédula o teléfono.'
+      : 'No se pudo guardar: ' + error.message, 'error');
+    return;
+  }
+
+  toast(id ? 'Cliente actualizado' : 'Cliente creado');
+  cerrarModalCliente();
+  await cargarTodo();
+}
+
+async function borrarCliente(id) {
+  const c = CLIENTES.find(x => x.id === id);
+  const n = PEDIDOS_POR_CLIENTE.get(id) || 0;
+  if (n) { toast('No se puede borrar: hay ' + n + ' pedido(s) que lo usan.', 'error'); return; }
+  if (!window.confirm('¿Borrar al cliente ' + (c?.nombre || id) + '? Esta acción no se puede deshacer.')) return;
+  const { error } = await supabaseClient.from('clientes').delete().eq('id', id);
+  if (error) {
+    toast(error.code === '23503'
+      ? 'No se puede borrar: el cliente tiene pedidos asociados.'
+      : 'No se pudo borrar: ' + error.message, 'error');
+    return;
+  }
+  toast('Cliente borrado');
+  await cargarTodo();
+}
+
+init();
+</script>
+</body>
+</html>

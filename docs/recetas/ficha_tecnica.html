@@ -76,7 +76,7 @@ async function init() {
   const ctx = await requireSession();
   if (!ctx) return;
   pintarUsuario(ctx.perfil, 'userBox');
-  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede === 'Orinokia') {
+  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede) {
     document.getElementById('fichaContenido').innerHTML = '<div class="empty-state">No tienes acceso a este módulo.</div>';
     return;
   }

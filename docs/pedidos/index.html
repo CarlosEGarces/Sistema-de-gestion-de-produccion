@@ -41,6 +41,19 @@
 .mic-btn { border-radius:50%; width:36px; height:36px; padding:0; flex-shrink:0; }
 .mic-btn.grabando { background:var(--red); color:#fff; border-color:var(--red); animation:pulso 1s infinite; }
 @keyframes pulso { 0%,100%{opacity:1;} 50%{opacity:.5;} }
+@media (max-width: 600px) {
+  .panel { padding:14px 10px; }
+  .cal-nav { gap:6px; }
+  .cal-nav .btn { padding:6px 8px; }
+  .cal-mes-titulo { font-size:16px; min-width:0; flex:1; }
+  .cal-grid { gap:3px; }
+  .cal-dow { font-size:9px; padding:2px 0; }
+  .cal-day { aspect-ratio:auto; min-height:46px; padding:4px 2px; border-radius:7px; border-width:2px; }
+  .cal-day .num { font-size:11px; }
+  .cal-day .badges { gap:2px; margin-top:auto; }
+  .cal-dot { width:5px; height:5px; }
+  .pedido-card { padding:12px; }
+}
 </style>
 </head>
 <body>
@@ -88,10 +101,22 @@
       <input type="hidden" id="pedidoId">
 
       <div class="section-title" style="font-size:13px; padding-top:0;">Cliente</div>
+      <div class="field">
+        <label for="clienteSelect">Cliente existente</label>
+        <select id="clienteSelect">
+          <option value="">＋ Nuevo cliente</option>
+        </select>
+        <div class="hint">Elegí uno o escribí su cédula: se completan los datos automáticamente.</div>
+      </div>
       <div class="field-row">
         <div class="field">
           <label>Nombre</label>
           <input type="text" id="clienteNombre" required>
+        </div>
+        <div class="field">
+          <label>Cédula</label>
+          <input type="text" id="clienteCedula" placeholder="Ej: V-12345678"
+            required minlength="4" maxlength="20">
         </div>
         <div class="field">
           <label>Teléfono</label>
@@ -113,10 +138,7 @@
         </div>
         <div class="field">
           <label>Sede de entrega</label>
-          <select id="pedidoSede" required>
-            <option value="Orinokia">CC Orinokia Mall</option>
-            <option value="VillaAlianza">Villa Alianza</option>
-          </select>
+          <select id="pedidoSede" required></select>
         </div>
       </div>
       <div class="field">
@@ -192,6 +214,8 @@ const DOW = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 let PUEDE_ESCRIBIR = false;
 let SESSION = null;
 let RECETAS = [];
+let CLIENTES = [];
+let CLIENTE_ID_SEL = '';
 let MES_ACTUAL = new Date(); MES_ACTUAL.setDate(1);
 let PEDIDOS_MES = [];
 let DIA_SEL = null; // 'YYYY-MM-DD'
@@ -203,6 +227,13 @@ async function init() {
   PUEDE_ESCRIBIR = tieneRol(ctx.perfil, ['administrador', 'produccion', 'inventario', 'trabajador']);
   const { data: { session } } = await supabaseClient.auth.getSession();
   SESSION = session;
+  await cargarSedes();
+  document.getElementById('pedidoSede').innerHTML = opcionesSedeHtml();
+
+  const { data: clientes } = await supabaseClient
+    .from('clientes').select('id, nombre, cedula, telefono').order('nombre');
+  CLIENTES = clientes || [];
+  renderOpcionesCliente();
 
   document.getElementById('btnNuevoPedido').style.display = PUEDE_ESCRIBIR ? '' : 'none';
 
@@ -297,7 +328,7 @@ async function cargarPedidosDelDia(fecha) {
 
   const { data, error } = await supabaseClient
     .from('pedidos')
-    .select('*, clientes(nombre, telefono), recetas(nombre)')
+    .select('*, clientes(nombre, cedula, telefono), recetas(nombre)')
     .eq('fecha_entrega', fecha)
     .order('hora_entrega', { ascending: true, nullsFirst: false });
 
@@ -315,9 +346,11 @@ async function cargarPedidosDelDia(fecha) {
         <span class="badge ${p.estado === 'entregado' ? 'badge-ok' : (p.estado === 'cancelado' ? 'badge-off' : 'badge-warn')}">${ESTADO_LABEL[p.estado]}</span>
       </div>
       ${p.tipo === 'personalizada' ? `<div class="hint mt-8">${escapeHtml(p.descripcion_personalizada)}</div>` : ''}
-      <div class="hint mt-8">👤 ${escapeHtml(p.clientes?.nombre || '—')} ${p.clientes?.telefono ? '· ' + escapeHtml(p.clientes.telefono) : ''}</div>
+      <div class="hint mt-8">👤 ${escapeHtml(p.clientes?.nombre || '—')}
+        ${p.clientes?.cedula ? '· C.I. ' + escapeHtml(p.clientes.cedula) : ''}
+        ${p.clientes?.telefono ? '· ' + escapeHtml(p.clientes.telefono) : ''}</div>
       ${p.notas ? `<div class="hint mt-8">📝 ${escapeHtml(p.notas)}</div>` : ''}
-      <div class="hint mt-8">📍 ${p.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}
+      <div class="hint mt-8">📍 ${nombreSede(p.sede)}
         ${p.precio != null ? ` · $${Number(p.precio).toFixed(2)}` : ''}
         ${p.anticipo != null ? ` (anticipo $${Number(p.anticipo).toFixed(2)})` : ''}</div>
       ${p.es_domicilio ? `<div class="hint mt-8">🚚 Entrega a domicilio: ${escapeHtml(p.direccion_entrega)}</div>` : ''}
@@ -328,7 +361,47 @@ async function cargarPedidosDelDia(fecha) {
 
 /* ── MODAL: crear/editar pedido ── */
 
+function renderOpcionesCliente(idSel = '') {
+  const sel = document.getElementById('clienteSelect');
+  let html = '<option value="">＋ Nuevo cliente</option>';
+  let existe = !idSel;
+  for (const c of CLIENTES) {
+    if (c.id === idSel) existe = true;
+    const extra = [c.cedula ? 'C.I. ' + c.cedula : '', c.telefono || ''].filter(Boolean).join(' · ');
+    html += `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nombre)}${extra ? ' — ' + escapeHtml(extra) : ''}</option>`;
+  }
+  if (idSel && !existe) {
+    html += `<option value="${escapeHtml(idSel)}">Cliente anterior (no está en el catálogo)</option>`;
+  }
+  sel.innerHTML = html;
+  sel.value = idSel || '';
+  CLIENTE_ID_SEL = sel.value;
+}
+
 function configurarModal() {
+  document.getElementById('clienteSelect').addEventListener('change', (e) => {
+    CLIENTE_ID_SEL = e.target.value;
+    const c = CLIENTES.find(x => x.id === CLIENTE_ID_SEL);
+    document.getElementById('clienteNombre').value = c?.nombre || '';
+    document.getElementById('clienteCedula').value = c?.cedula || '';
+    document.getElementById('clienteTelefono').value = c?.telefono || '';
+  });
+
+  document.getElementById('clienteCedula').addEventListener('input', (e) => {
+    const ced = e.target.value.trim().toLowerCase();
+    if (ced.length < 4) return;
+    const c = CLIENTES.find(x => (x.cedula || '').trim().toLowerCase() === ced);
+    if (c) {
+      CLIENTE_ID_SEL = c.id;
+      document.getElementById('clienteSelect').value = c.id;
+      document.getElementById('clienteNombre').value = c.nombre;
+      document.getElementById('clienteTelefono').value = c.telefono || '';
+    } else {
+      CLIENTE_ID_SEL = '';
+      document.getElementById('clienteSelect').value = '';
+    }
+  });
+
   document.getElementById('pedidoDomicilio').addEventListener('change', (e) => {
     document.getElementById('campoDireccion').style.display = e.target.checked ? '' : 'none';
   });
@@ -354,6 +427,7 @@ function configurarModal() {
 function abrirModalPedido(p) {
   detenerMic();
   document.getElementById('formPedido').reset();
+  renderOpcionesCliente(p?.cliente_id || '');
   document.getElementById('campoReceta').style.display = '';
   document.getElementById('campoPersonalizada').style.display = 'none';
   document.getElementById('campoEstado').style.display = p ? '' : 'none';
@@ -361,10 +435,11 @@ function abrirModalPedido(p) {
 
   document.getElementById('pedidoId').value = p?.id || '';
   document.getElementById('clienteNombre').value = p?.clientes?.nombre || '';
+  document.getElementById('clienteCedula').value = p?.clientes?.cedula || '';
   document.getElementById('clienteTelefono').value = p?.clientes?.telefono || '';
   document.getElementById('pedidoFecha').value = p?.fecha_entrega || DIA_SEL || new Date().toISOString().slice(0, 10);
   document.getElementById('pedidoHora').value = p?.hora_entrega ? p.hora_entrega.slice(0, 5) : '';
-  document.getElementById('pedidoSede').value = p?.sede || 'Orinokia';
+  document.getElementById('pedidoSede').value = p?.sede || codigoSedePorDefecto();
   document.getElementById('pedidoDomicilio').checked = !!p?.es_domicilio;
   document.getElementById('campoDireccion').style.display = p?.es_domicilio ? '' : 'none';
   document.getElementById('pedidoDireccion').value = p?.direccion_entrega || '';
@@ -393,24 +468,46 @@ async function guardarPedido(e) {
   e.preventDefault();
   const id = document.getElementById('pedidoId').value;
   const nombre = document.getElementById('clienteNombre').value.trim();
+  const cedula = document.getElementById('clienteCedula').value.trim() || null;
   const telefono = document.getElementById('clienteTelefono').value.trim() || null;
   if (telefono && !/^[0-9+()\s-]{7,20}$/.test(telefono)) {
     toast('Teléfono inválido: solo números, espacios, guiones, paréntesis o +', 'error');
     return;
   }
+  if (!cedula) { toast('La cédula del cliente es obligatoria.', 'error'); return; }
+  if (cedula.length < 4 || cedula.length > 20) {
+    toast('La cédula debe tener entre 4 y 20 caracteres.', 'error');
+    return;
+  }
 
-  // Upsert de cliente: si dio teléfono y ya existe, reutiliza esa fila (evita duplicados).
-  let clienteId;
-  if (telefono) {
-    const { data: cliente, error: errCliente } = await supabaseClient
-      .from('clientes').upsert({ nombre, telefono }, { onConflict: 'telefono' }).select('id').single();
-    if (errCliente) { toast('No se pudo guardar el cliente: ' + errCliente.message, 'error'); return; }
-    clienteId = cliente.id;
+  // Si se eligió un cliente existente (selector o cédula), se usa directamente.
+  let clienteId = CLIENTE_ID_SEL;
+  if (!clienteId) {
+    const campo = cedula ? 'cedula' : (telefono ? 'telefono' : null);
+    if (campo) {
+      const { data: encontrados, error: errBuscar } = await supabaseClient
+        .from('clientes').select('id').eq(campo, cedula || telefono).limit(1);
+      if (errBuscar) { toast('No se pudo buscar el cliente: ' + errBuscar.message, 'error'); return; }
+      clienteId = encontrados?.[0]?.id;
+    }
+  }
+  if (clienteId) {
+    const { error: errUpdate } = await supabaseClient
+      .from('clientes').update({ nombre }).eq('id', clienteId);
+    if (errUpdate) { toast('No se pudo actualizar el cliente: ' + errUpdate.message, 'error'); return; }
   } else {
     const { data: cliente, error: errCliente } = await supabaseClient
-      .from('clientes').insert({ nombre }).select('id').single();
-    if (errCliente) { toast('No se pudo guardar el cliente: ' + errCliente.message, 'error'); return; }
+      .from('clientes').insert({ nombre, cedula, telefono }).select('id').single();
+    if (errCliente) {
+      toast(errCliente.code === '23505'
+        ? 'Ya existe otro cliente con esa cédula o teléfono.'
+        : 'No se pudo guardar el cliente: ' + errCliente.message, 'error');
+      return;
+    }
     clienteId = cliente.id;
+    CLIENTES.push({ id: cliente.id, nombre, cedula, telefono });
+    CLIENTES.sort((a, b) => a.nombre.localeCompare(b.nombre));
+    renderOpcionesCliente(cliente.id);
   }
 
   const esDomicilio = document.getElementById('pedidoDomicilio').checked;

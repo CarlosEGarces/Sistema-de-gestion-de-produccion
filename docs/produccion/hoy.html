@@ -55,10 +55,11 @@ async function init() {
   const ctx = await requireSession();
   if (!ctx) return;
   pintarUsuario(ctx.perfil, 'userBox');
-  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede === 'Orinokia') {
+  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede) {
     document.getElementById('contenido').innerHTML = '<div class="empty-state">No tienes acceso a este módulo.</div>';
     return;
   }
+  await cargarSedes();
   await cargarHoy();
 }
 
@@ -108,7 +109,7 @@ async function cargarHoy() {
       <div class="item-hoy">
         <div>
           <div class="item-hoy-nombre">${escapeHtml(it.recetas?.nombre || '—')}</div>
-          <div class="item-hoy-meta">${it.sede === 'Orinokia' ? 'CC Orinokia' : 'Villa Alianza'}
+          <div class="item-hoy-meta">${nombreSede(it.sede)}
             ${it.cargado_a_inventario ? ' · <span style="color:var(--green);">cargado ✓</span>' : ''}</div>
         </div>
         <div class="item-hoy-cant">

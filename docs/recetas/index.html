@@ -58,7 +58,7 @@ async function init() {
   const ctx = await requireSession();
   if (!ctx) return;
   pintarUsuario(ctx.perfil, 'userBox');
-  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede === 'Orinokia') {
+  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede) {
     document.querySelector('.container').innerHTML = '<div class="empty-state">No tienes acceso a este módulo.</div>';
     return;
   }
@@ -66,6 +66,7 @@ async function init() {
   VER_DINERO = ctx.perfil.rol !== 'trabajador';
   document.getElementById('btnNueva').style.display = PUEDE_ESCRIBIR ? '' : 'none';
   document.getElementById('btnIngredientes').style.display = VER_DINERO ? '' : 'none';
+  await cargarSedes();
   await cargarRecetas();
 }
 

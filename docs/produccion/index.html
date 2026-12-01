@@ -106,7 +106,7 @@ async function init() {
   const ctx = await requireSession();
   if (!ctx) return;
   pintarUsuario(ctx.perfil, 'userBox');
-  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede === 'Orinokia') {
+  if (ctx.perfil.rol === 'trabajador' && ctx.perfil.sede) {
     document.querySelector('.container').innerHTML = '<div class="empty-state">No tienes acceso a este módulo.</div>';
     return;
   }
@@ -115,6 +115,7 @@ async function init() {
   SESSION = session;
   document.getElementById('btnNuevoPlan').style.display = PUEDE_ESCRIBIR ? '' : 'none';
   document.getElementById('planFecha').value = new Date().toISOString().slice(0, 10);
+  await cargarSedes();
   await cargarPlanes();
 }
 
@@ -172,6 +173,7 @@ async function eliminarPlan(id) {
   const { error } = await supabaseClient.from('planes_produccion').delete().eq('id', id);
   if (error) { toast('No se pudo eliminar: ' + error.message, 'error'); return; }
   toast('Plan eliminado');
+  await cargarSedes();
   await cargarPlanes();
 }
 
